@@ -1,1902 +1,652 @@
-
-import math
-import random
-import time
-import tkinter as tk
+import datetime, json, math, random, sys, time, tkinter as tk
 from pathlib import Path
-
 import customtkinter as ctk
 import pygame
 
-
-# ========================================
-# Appearance
-# ========================================
-
 ctk.set_appearance_mode("light")
-
-PINK = "#FF599F"
-LIGHT_PINK = "#FFB5D5"
-PALE_PINK = "#FFF1F6"
-DARK_PINK = "#E84389"
-
-BLUE = "#A9DCFF"
-DARK_BLUE = "#387CA8"
-
-YELLOW = "#FFE58A"
-DARK_YELLOW = "#9B732A"
-
-CREAM = "#FFF9EE"
-TEXT = "#A82D67"
-MUTED = "#B95483"
-TRACK = "#FFD5E7"
-
-FONT = "Arial"
-
-
-# ========================================
-# Settings
-# ========================================
+PINK, LIGHT_PINK, PALE_PINK, DARK_PINK = "#FF599F", "#FFB5D5", "#FFF1F6", "#E84389"
+BLUE, DARK_BLUE = "#A9DCFF", "#387CA8"
+YELLOW, DARK_YELLOW = "#FFE58A", "#9B732A"
+CREAM, TEXT, MUTED, TRACK, FONT = "#FFF9EE", "#A82D67", "#B95483", "#FFD5E7", "Arial"
 
 SOUND_FILES = {
     "Door Knock": "knock.wav",
     "ASMR": "asmr.wav",
     "ASMR Again": "asmr1.wav",
     "Mystery": "mystery.wav",
+    "PayPay": "paypay01020.mp3",
+    "Ohayo": "ohayo-7tb.mp3",
+    "Too Slow": "sonic-youre-too-slow.mp3",
+    "Movie": "movie_1.mp3",
 }
+AUDIO_EXTS = {".wav", ".mp3", ".ogg"}
 
-FOCUS_OPTIONS = {
-    "5 min": 5,
-    "10 min": 10,
-    "15 min": 15,
-    "25 min": 25,
-    "30 min": 30,
-    "45 min": 45,
-    "1 hour": 60,
-    "2 hours": 120,
-}
+FOCUS_OPTIONS = {"5 min": 5, "10 min": 10, "15 min": 15, "25 min": 25, "30 min": 30, "45 min": 45, "1 hour": 60, "2 hours": 120}
+BREAK_OPTIONS = {"5 min": 5, "10 min": 10, "15 min": 15, "20 min": 20, "30 min": 30}
+REMINDER_MESSAGES = ["Feeling sleepy?", "Still awake?", "Time to stretch!", "Take a sip of water!", "Ready to focus?"]
 
-BREAK_OPTIONS = {
-    "5 min": 5,
-    "10 min": 10,
-    "15 min": 15,
-    "20 min": 20,
-    "30 min": 30,
-}
-
-LONG_BREAK_MINUTES = 15
-POMODOROS_BEFORE_LONG_BREAK = 4
-
-
-# ========================================
-# Reminder Messages
-# ========================================
-
-REMINDER_MESSAGES = [
-    "Feeling sleepy?",
-    "Still awake?",
-    "Are you getting tired?",
-    "Getting a little drowsy?",
-    "Hello? Still with me?",
-    "Need a little stretch?",
-    "Time for a tiny break?",
-    "How's your focus?",
-    "Dreaming already?",
-    "A little sleepy, perhaps?",
-    "How are you holding up?",
-    "Is your brain taking a nap?",
-    "Don't forget to blink!",
-    "Take a sip of water!",
-    "Are your eyes getting heavy?",
-    "Still concentrating?",
-    "Need a moment to recharge?",
-    "Sleepy again?",
-    "How's your energy?",
-    "Ready to focus again?",
+STATS_FILE = Path.home() / ".wakesnap_stats.json"
+DEFAULT_FRIENDS = [
+    {"name": "Kita", "today": 95, "week": 420},
+    {"name": "Nitta", "today": 70, "week": 360},
+    {"name": "Yuta", "today": 50, "week": 290},
 ]
-
-BREAK_MESSAGES = [
-    "Great job! Time for a break.",
-    "You've earned a little rest!",
-    "Take a moment for yourself.",
-    "Time to stretch and relax.",
-    "Well done! Let's take a break.",
-    "Rest your eyes for a little while.",
-]
-
-FOCUS_MESSAGES = [
-    "Ready for another focus session?",
-    "Let's get back to it!",
-    "Feeling refreshed?",
-    "Ready when you are!",
-    "Let's make a little more progress.",
-]
-
-LONG_BREAK_MESSAGES = [
-    "Four sessions completed! Great job!",
-    "Time for a longer, well-deserved break.",
-    "You've done well. Take some time to relax.",
-]
+MODE_COLORS = [BLUE, YELLOW, PINK, "#C5B4FF", "#9EE6C8", "#FFB88C", "#A6E3E9", "#F7A8B8"]
 
 
-# ========================================
-# Audio Player
-# ========================================
+class StatsStore:
+    def __init__(self, path: Path = STATS_FILE):
+        self.path = path
+        self.data = self._load()
+
+    def _today_key(self):
+        return datetime.date.today().isoformat()
+
+    def _week_key(self, dt: datetime.date | None = None):
+        d = dt or datetime.date.today()
+        y, w, _ = d.isocalendar()
+        return f"{y}-W{w:02d}"
+
+    def _load(self):
+        base = {
+            "days": {},
+            "weeks": {},
+            "daily_modes": {},
+            "weekly_modes": {},
+            "daily_events": {},
+            "weekly_events": {},
+            "skips": 0,
+            "alerts": 0,
+            "friends": list(DEFAULT_FRIENDS),
+        }
+        if self.path.is_file():
+            try:
+                loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                base.update({k: v for k, v in loaded.items() if k in base})
+            except Exception:
+                pass
+        return base
+
+    def save(self):
+        try:
+            self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _bump_event(self, field: str):
+        dk, wk = self._today_key(), self._week_key()
+        de = self.data["daily_events"].setdefault(dk, {"sessions": 0, "alerts": 0, "skips": 0})
+        we = self.data["weekly_events"].setdefault(wk, {"sessions": 0, "alerts": 0, "skips": 0})
+        de[field] = de.get(field, 0) + 1
+        we[field] = we.get(field, 0) + 1
+
+    def add_focus_minutes(self, minutes: int, mode_label: str | None = None):
+        dk, wk = self._today_key(), self._week_key()
+        self.data["days"][dk] = self.data["days"].get(dk, 0) + minutes
+        self.data["weeks"][wk] = self.data["weeks"].get(wk, 0) + minutes
+        label = mode_label or f"{minutes} min"
+        day_modes = self.data["daily_modes"].setdefault(dk, {})
+        day_modes[label] = day_modes.get(label, 0) + minutes
+        week_modes = self.data["weekly_modes"].setdefault(wk, {})
+        week_modes[label] = week_modes.get(label, 0) + minutes
+        self._bump_event("sessions")
+        self.save()
+
+    def record_skip(self):
+        self.data["skips"] = self.data.get("skips", 0) + 1
+        self._bump_event("skips")
+        self.save()
+
+    def record_alert(self):
+        self.data["alerts"] = self.data.get("alerts", 0) + 1
+        self._bump_event("alerts")
+        self.save()
+
+    def today_minutes(self):
+        return self.data["days"].get(self._today_key(), 0)
+
+    def week_minutes(self):
+        return self.data["weeks"].get(self._week_key(), 0)
+
+    def feedback_tip(self):
+        alerts = self.data.get("alerts", 0)
+        skips = self.data.get("skips", 0)
+        today = self.today_minutes()
+        if alerts >= 3 and skips / alerts >= 0.5:
+            return "Tip: High skip rate — try Random alerts 1–2."
+        if today >= 100:
+            return "Tip: Strong day! Check Week view for pacing."
+        if alerts > 0 and skips == 0:
+            return "Tip: Great rhythm — alerts aren't interrupting you."
+        return "Tip: Finish a session to update modes & finish sound."
+
+    def _collect_mode_labels(self, modes):
+        labels = []
+        for opt in FOCUS_OPTIONS:
+            if any(opt in m for m in modes):
+                labels.append(opt)
+        for m in modes:
+            for k in m:
+                if k not in labels:
+                    labels.append(k)
+        return labels
+
+    def chart_series(self, gran="day"):
+        if gran == "week":
+            today = datetime.date.today()
+            keys, labels, modes, events = [], [], [], []
+            seen = set()
+            for offset in range(5 * 7, -1, -7):
+                d = today - datetime.timedelta(days=offset)
+                wk = self._week_key(d)
+                if wk in seen:
+                    continue
+                seen.add(wk)
+                keys.append(wk)
+                labels.append(wk.split("-")[1])
+                m = dict(self.data["weekly_modes"].get(wk, {}))
+                if not m and self.data["weeks"].get(wk, 0) > 0:
+                    m = {"Recorded": self.data["weeks"][wk]}
+                modes.append(m)
+                events.append(dict(self.data["weekly_events"].get(wk, {"sessions": 0, "alerts": 0, "skips": 0})))
+            return labels, modes, self._collect_mode_labels(modes), events
+
+        today = datetime.date.today()
+        keys = [(today - datetime.timedelta(days=offset)).isoformat() for offset in range(6, -1, -1)]
+        labels = [datetime.date.fromisoformat(k).strftime("%a") for k in keys]
+        modes, events = [], []
+        for k in keys:
+            m = dict(self.data["daily_modes"].get(k, {}))
+            if not m and self.data["days"].get(k, 0) > 0:
+                m = {"Recorded": self.data["days"][k]}
+            modes.append(m)
+            events.append(dict(self.data["daily_events"].get(k, {"sessions": 0, "alerts": 0, "skips": 0})))
+        return labels, modes, self._collect_mode_labels(modes), events
+
+    def leaderboard(self, mode="today"):
+        me_val = self.today_minutes() if mode == "today" else self.week_minutes()
+        rows = [{"name": "You", "mins": me_val, "is_me": True}]
+        for f in self.data["friends"]:
+            rows.append({"name": f["name"], "mins": f[mode], "is_me": False})
+        rows.sort(key=lambda r: r["mins"], reverse=True)
+        return rows
+
 
 class AudioPlayer:
+    def __init__(self, sound_dir):
+        self.sound_dir, self.channel = sound_dir, None
 
-    def __init__(self, sound_directory):
-        self.sound_directory = sound_directory
-        self.channel = None
-
-    def play_sound(self, selection):
-        self.stop_sound()
-
-        if selection == "Random Sound":
-
-            available = [
-                filename
-                for filename in SOUND_FILES.values()
-                if (self.sound_directory / filename).is_file()
-            ]
-
-            if not available:
-                raise FileNotFoundError(
-                    "No WAV sound files found."
-                )
-
-            filename = random.choice(available)
-
-        else:
-            filename = SOUND_FILES[selection]
-
-        path = self.sound_directory / filename
-
+    def _play_path(self, path: Path):
         if not path.is_file():
-            raise FileNotFoundError(
-                f"Sound file not found: {filename}"
-            )
-
+            raise FileNotFoundError(f"Sound file not found: {path.name}")
         if not pygame.mixer.get_init():
             pygame.mixer.init()
-
         sound = pygame.mixer.Sound(str(path))
-        sound.set_volume(0.40)
-
+        sound.set_volume(0.4)
         self.channel = sound.play()
 
-    def stop_sound(self):
+    def play_sound(self, sel):
+        self.stop_sound()
+        available = [f for f in SOUND_FILES.values() if (self.sound_dir / f).is_file()]
+        if sel == "Random Sound":
+            extras = [
+                p.name for p in self.sound_dir.iterdir()
+                if p.is_file() and p.suffix.lower() in AUDIO_EXTS and p.name not in {"knock.wav", "asmr.wav", "asmr1.wav", "mystery.wav"}
+            ]
+            pool = list(dict.fromkeys(available + extras))
+            if not pool:
+                raise FileNotFoundError("No sound files found.")
+            fn = random.choice(pool)
+        else:
+            fn = SOUND_FILES[sel]
+        self._play_path(self.sound_dir / fn)
 
-        if self.channel is not None:
+    def play_finish_sound(self):
+        self.stop_sound()
+        finish_dir = self.sound_dir / "finish"
+        if not finish_dir.is_dir():
+            return
+        candidates = [p for p in finish_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXTS]
+        if not candidates:
+            return
+        self._play_path(random.choice(candidates))
+
+    def stop_sound(self):
+        if self.channel:
             self.channel.stop()
             self.channel = None
 
 
-# ========================================
-# Candy Pink Reminder Popup
-# ========================================
-
 class ReminderPopup:
-
     def __init__(self, root, on_dismiss):
-        self.root = root
-        self.on_dismiss = on_dismiss
-
-        self.window = None
-        self.last_message = None
-
-    def show(self, messages=None):
-
+        self.root, self.on_dismiss, self.window, self.last = root, on_dismiss, None, None
+    def show(self, msgs=None):
         self.close()
-
-        if messages is None:
-            messages = REMINDER_MESSAGES
-
-        available = [
-            message
-            for message in messages
-            if message != self.last_message
-        ]
-
-        message = random.choice(
-            available or messages
-        )
-
-        self.last_message = message
-
-        self.window = ctk.CTkToplevel(self.root)
-
-        self.window.title("WakeSnap")
-        self.window.configure(fg_color=LIGHT_PINK)
-        self.window.resizable(False, False)
-        self.window.attributes("-topmost", True)
-
-        width = 420
-        height = 230
-
-        screen_width = self.root.winfo_screenwidth()
-        screen_height = self.root.winfo_screenheight()
-
-        x = (screen_width - width) // 2
-        y = (screen_height - height) // 2
-
-        self.window.geometry(
-            f"{width}x{height}+{x}+{y}"
-        )
-
-        # Decorative color dots
-
-        header = ctk.CTkFrame(
-            self.window,
-            fg_color="transparent"
-        )
-
-        header.pack(
-            fill="x",
-            padx=16,
-            pady=(12, 4)
-        )
-
-        for color in [PINK, YELLOW, BLUE]:
-
-            dot = ctk.CTkFrame(
-                header,
-                width=11,
-                height=11,
-                corner_radius=6,
-                fg_color=color
-            )
-
-            dot.pack(
-                side="left",
-                padx=(0, 5)
-            )
-
-        ctk.CTkLabel(
-            header,
-            text="WakeSnap",
-            font=(FONT, 12, "bold"),
-            text_color=TEXT
-        ).pack(side="right")
-
-        # Main reminder card
-
-        card = ctk.CTkFrame(
-            self.window,
-            fg_color=CREAM,
-            corner_radius=22
-        )
-
-        card.pack(
-            fill="both",
-            expand=True,
-            padx=14,
-            pady=(4, 8)
-        )
-
-        ctk.CTkLabel(
-            card,
-            text="✦  A LITTLE REMINDER  ✦",
-            font=(FONT, 11, "bold"),
-            text_color=PINK
-        ).pack(pady=(14, 4))
-
-        ctk.CTkLabel(
-            card,
-            text=message,
-            font=(FONT, 24, "bold"),
-            text_color=TEXT,
-            wraplength=350,
-            justify="center"
-        ).pack(
-            expand=True,
-            padx=16,
-            pady=6
-        )
-
-        ctk.CTkButton(
-            card,
-            text="Press Esc to dismiss",
-            font=(FONT, 11),
-            text_color=DARK_BLUE,
-            fg_color=BLUE,
-            hover_color="#8ACDFA",
-            corner_radius=18,
-            height=30,
-            width=160,
-            command=self.dismiss
-        ).pack(pady=(4, 14))
-
-        # Yellow decorative line
-
-        ctk.CTkFrame(
-            self.window,
-            fg_color=YELLOW,
-            height=5,
-            corner_radius=3
-        ).pack(
-            fill="x",
-            padx=16,
-            pady=(0, 12)
-        )
-
-        self.window.bind(
-            "<Escape>",
-            self.dismiss
-        )
-
-        self.window.protocol(
-            "WM_DELETE_WINDOW",
-            self.dismiss
-        )
-
-        self.window.lift()
-        self.window.focus_force()
-
-    def dismiss(self, event=None):
-
-        self.close()
-        self.on_dismiss()
-
-        return "break"
-
+        msgs = msgs or REMINDER_MESSAGES
+        pool = [m for m in msgs if m != self.last] or msgs
+        msg = random.choice(pool); self.last = msg
+        w = self.window = ctk.CTkToplevel(self.root)
+        w.title("WakeSnap"); w.configure(fg_color=LIGHT_PINK); w.resizable(False, False); w.attributes("-topmost", True)
+        x = (self.root.winfo_screenwidth() - 400) // 2; y = (self.root.winfo_screenheight() - 210) // 2
+        w.geometry(f"400x210+{x}+{y}")
+        card = ctk.CTkFrame(w, fg_color=CREAM, corner_radius=20); card.pack(fill="both", expand=True, padx=14, pady=14)
+        ctk.CTkLabel(card, text=msg, font=(FONT, 22, "bold"), text_color=TEXT, wraplength=340).pack(expand=True, padx=12)
+        ctk.CTkButton(card, text="Esc to dismiss", fg_color=BLUE, text_color=DARK_BLUE, command=self.dismiss).pack(pady=(0, 12))
+        w.bind("<Escape>", self.dismiss); w.protocol("WM_DELETE_WINDOW", self.dismiss); w.lift(); w.focus_force()
+    def dismiss(self, _=None):
+        self.close(); self.on_dismiss(); return "break"
     def close(self):
+        if self.window and self.window.winfo_exists(): self.window.destroy()
+        self.window = None
 
-        if self.window is not None:
-
-            if self.window.winfo_exists():
-                self.window.destroy()
-
-            self.window = None
-
-
-# ========================================
-# Pomodoro Scheduler
-# ========================================
 
 class Scheduler:
-
-    def __init__(
-        self,
-        root,
-        on_trigger,
-        on_phase_change
-    ):
-
-        self.root = root
-        self.on_trigger = on_trigger
-        self.on_phase_change = on_phase_change
-
-        self.state = "Idle"
-        self.phase = "Focus"
-
-        self.timer_id = None
-        self.test_id = None
-
-        self.focus_minutes = 25
-        self.break_minutes = 5
-        self.alert_count = 3
-        self.repeat = True
-
-        self.completed_pomodoros = 0
-
-        self.duration = 0
-        self.start_time = 0.0
-        self.elapsed = 0.0
-
-        self.alert_times = []
-        self.played_count = 0
-
-    def start(
-        self,
-        focus_minutes,
-        break_minutes,
-        alert_count,
-        repeat=True,
-        reset_count=False
-    ):
-
-        self.stop()
-
-        self.focus_minutes = focus_minutes
-        self.break_minutes = break_minutes
-        self.alert_count = alert_count
-        self.repeat = repeat
-
-        if reset_count:
-            self.completed_pomodoros = 0
-
+    def __init__(self, root, on_trigger, on_phase, on_session_complete=None):
+        self.root, self.on_trigger, self.on_phase = root, on_trigger, on_phase
+        self.on_session_complete = on_session_complete
+        self.state, self.phase = "Idle", "Focus"
+        self.focus_min, self.break_min, self.alert_cnt, self.repeat = 25, 5, 3, True
+        self.duration, self.start_time, self.elapsed = 25 * 60, 0.0, 0.0
+        self.completed, self.alert_times, self.played = 0, [], 0
+        self.timer_id = self.test_id = None
+    def preview(self, f, b, c, rep):
+        self.focus_min, self.break_min, self.alert_cnt, self.repeat = f, b, c, rep
+        if self.state in ("Idle", "Finished"):
+            self.phase, self.duration, self.elapsed, self.alert_times, self.played = "Focus", f * 60, 0.0, [], 0
+    def start(self, f, b, c, rep, reset=False):
+        self.stop(); self.focus_min, self.break_min, self.alert_cnt, self.repeat = f, b, c, rep
+        if reset: self.completed = 0
         self._start_phase("Focus")
-
     def _start_phase(self, phase):
-
-        self.phase = phase
-        self.elapsed = 0.0
-        self.played_count = 0
-
-        if phase == "Focus":
-
-            self.duration = self.focus_minutes * 60
-            self.alert_times = []
-
-            if self.alert_count > 0:
-
-                section = (
-                    self.duration / self.alert_count
-                )
-
-                for index in range(self.alert_count):
-
-                    start = index * section
-                    end = (index + 1) * section
-
-                    alert_time = random.uniform(
-                        start + section * 0.2,
-                        end - section * 0.2
-                    )
-
-                    self.alert_times.append(
-                        alert_time
-                    )
-
-        elif phase == "Long Break":
-
-            self.duration = LONG_BREAK_MINUTES * 60
-            self.alert_times = []
-
-        else:
-
-            self.duration = self.break_minutes * 60
-            self.alert_times = []
-
-        self.start_time = time.monotonic()
-        self.state = "Timing"
-
-        self.timer_id = self.root.after(
-            100,
-            self._tick
-        )
-
+        self.phase, self.elapsed, self.played = phase, 0.0, 0
+        self.duration = (self.focus_min if phase == "Focus" else (15 if phase == "Long Break" else self.break_min)) * 60
+        self.alert_times = []
+        if phase == "Focus" and self.alert_cnt > 0:
+            sec = self.duration / self.alert_cnt
+            self.alert_times = [random.uniform(i * sec + sec * 0.2, (i + 1) * sec - sec * 0.2) for i in range(self.alert_cnt)]
+        self.start_time, self.state = time.monotonic(), "Timing"
+        self.timer_id = self.root.after(100, self._tick)
     def _tick(self):
-
         self.timer_id = None
-
-        if self.state != "Timing":
-            return
-
-        elapsed = (
-            time.monotonic() - self.start_time
-        )
-
-        if elapsed >= self.duration:
-
-            self._finish_phase()
-            return
-
+        if self.state != "Timing": return
+        el = time.monotonic() - self.start_time
+        if el >= self.duration: self._finish(); return
         if self.phase == "Focus":
-
             due = False
-
-            while (
-                self.played_count < self.alert_count
-                and elapsed >= self.alert_times[
-                    self.played_count
-                ]
-            ):
-
-                self.played_count += 1
-                due = True
-
-            if due:
-                self.on_trigger()
-
-        self.timer_id = self.root.after(
-            100,
-            self._tick
-        )
-
-    def _finish_phase(self, completed=True):
-
+            while self.played < self.alert_cnt and el >= self.alert_times[self.played]:
+                self.played += 1; due = True
+            if due: self.on_trigger()
+        self.timer_id = self.root.after(100, self._tick)
+    def _finish(self, ok=True):
         self.cancel_test()
-
         if self.phase == "Focus":
-
-            if completed:
-                self.completed_pomodoros += 1
-
-            if (
-                completed
-                and self.completed_pomodoros > 0
-                and self.completed_pomodoros
-                % POMODOROS_BEFORE_LONG_BREAK == 0
-            ):
-
-                next_phase = "Long Break"
-
-            else:
-
-                next_phase = "Break"
-
-            self._start_phase(next_phase)
-            self.on_phase_change(next_phase)
-
+            if ok:
+                self.completed += 1
+                if self.on_session_complete:
+                    self.on_session_complete(self.focus_min)
+            nxt = "Long Break" if (ok and self.completed > 0 and self.completed % 4 == 0) else "Break"
+            self._start_phase(nxt); self.on_phase(nxt)
+        elif self.repeat:
+            self._start_phase("Focus"); self.on_phase("Focus")
         else:
-
-            if self.repeat:
-
-                self._start_phase("Focus")
-                self.on_phase_change("Focus")
-
-            else:
-
-                self.state = "Finished"
-                self.elapsed = self.duration
-
-                self.on_phase_change("Finished")
-
-    def seconds_left(self):
-
-        if self.state == "Timing":
-
-            elapsed = (
-                time.monotonic() - self.start_time
-            )
-
-        elif self.state == "Paused":
-
-            elapsed = self.elapsed
-
-        else:
-
-            return 0
-
-        return max(
-            0,
-            self.duration - elapsed
-        )
-
+            self.state, self.elapsed = "Finished", self.duration; self.on_phase("Finished")
+    def left(self):
+        if self.state == "Timing": return max(0, self.duration - (time.monotonic() - self.start_time))
+        if self.state == "Paused": return max(0, self.duration - self.elapsed)
+        return float(self.duration)
     def progress(self):
-
-        if self.duration <= 0:
-            return 0
-
-        return max(
-            0,
-            min(
-                1,
-                self.seconds_left() / self.duration
-            )
-        )
-
+        return max(0, min(1, self.left() / self.duration)) if self.duration > 0 else 0
     def pause(self):
-
-        if self.state != "Timing":
-            return
-
-        self.elapsed = (
-            time.monotonic() - self.start_time
-        )
-
-        if self.timer_id is not None:
-
-            self.root.after_cancel(
-                self.timer_id
-            )
-
-            self.timer_id = None
-
-        self.state = "Paused"
-
+        if self.state == "Timing":
+            self.elapsed = time.monotonic() - self.start_time
+            if self.timer_id: self.root.after_cancel(self.timer_id); self.timer_id = None
+            self.state = "Paused"
     def resume(self):
-
-        if self.state != "Paused":
-            return
-
-        self.start_time = (
-            time.monotonic() - self.elapsed
-        )
-
-        self.state = "Timing"
-
-        self._tick()
-
+        if self.state == "Paused":
+            self.start_time = time.monotonic() - self.elapsed; self.state = "Timing"; self._tick()
     def skip(self):
-
-        if self.state not in (
-            "Timing",
-            "Paused"
-        ):
-            return
-
-        if self.timer_id is not None:
-
-            self.root.after_cancel(
-                self.timer_id
-            )
-
-            self.timer_id = None
-
-        self.cancel_test()
-
-        self._finish_phase(
-            completed=False
-        )
-
-    def test_in_3s(self):
-
-        self.cancel_test()
-
-        self.test_id = self.root.after(
-            3000,
-            self._run_test
-        )
-
-    def _run_test(self):
-
-        self.test_id = None
-
-        self.on_trigger()
-
+        if self.state in ("Timing", "Paused"):
+            if self.timer_id: self.root.after_cancel(self.timer_id); self.timer_id = None
+            self.cancel_test(); self._finish(False)
+    def test_3s(self):
+        self.cancel_test(); self.test_id = self.root.after(3000, self._run_test)
+    def _run_test(self): self.test_id = None; self.on_trigger()
     def cancel_test(self):
-
-        if self.test_id is not None:
-
-            self.root.after_cancel(
-                self.test_id
-            )
-
-            self.test_id = None
-
+        if self.test_id: self.root.after_cancel(self.test_id); self.test_id = None
     def stop(self):
+        if self.timer_id: self.root.after_cancel(self.timer_id); self.timer_id = None
+        self.cancel_test(); self.state, self.phase, self.elapsed, self.played = "Idle", "Focus", 0.0, 0
+        self.duration = self.focus_min * 60
 
-        if self.timer_id is not None:
-
-            self.root.after_cancel(
-                self.timer_id
-            )
-
-            self.timer_id = None
-
-        self.cancel_test()
-
-        self.state = "Idle"
-        self.elapsed = 0.0
-        self.played_count = 0
-
-
-# ========================================
-# Main Application
-# ========================================
 
 class WakeSnap(ctk.CTk):
-
     def __init__(self):
-
         super().__init__()
-
-        self.title("WakeSnap")
-
-        # Resizable window
-
-        self.geometry("360x600")
-        self.resizable(True, True)
-        self.minsize(340, 400)
-
-        self.configure(
-            fg_color=LIGHT_PINK
-        )
-
-        self.attributes(
-            "-topmost",
-            True
-        )
-
+        self.title("WakeSnap"); self.geometry("360x620"); self.resizable(True, True); self.minsize(340, 560)
+        self.configure(fg_color=LIGHT_PINK); self.attributes("-topmost", True)
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+        sdir = base / "assets" / "sounds"
+        if not sdir.is_dir(): sdir = Path(__file__).resolve().parent / "assets" / "sounds"
+        self.stats = StatsStore()
+        self.audio = AudioPlayer(sdir)
+        self.popup = ReminderPopup(self, self.dismiss_reminder)
+        self.scheduler = Scheduler(self, self.trigger, self.phase_changed, on_session_complete=self.on_session_complete)
+        self.focus_var, self.break_var, self.count_var = tk.StringVar(value="25 min"), tk.StringVar(value="5 min"), tk.StringVar(value="3")
+        self.sound_var, self.repeat_var, self.popup_var = tk.StringVar(value="Random Sound"), tk.BooleanVar(value=True), tk.BooleanVar(value=True)
+        self.feedback_var = tk.StringVar(value="Choose options and press ▶ to start.")
+        self.board_mode = "today"
+        self.chart_gran = "day"
+        self._bar_hitboxes = []
         self.update_id = None
-
-        sound_directory = (
-            Path(__file__).resolve().parent
-            / "assets"
-            / "sounds"
-        )
-
-        self.audio = AudioPlayer(
-            sound_directory
-        )
-
-        self.popup = ReminderPopup(
-            self,
-            self.dismiss_reminder
-        )
-
-        self.scheduler = Scheduler(
-            self,
-            self.trigger,
-            self.phase_changed
-        )
-
-        # Default settings
-
-        self.focus_var = tk.StringVar(
-            value="25 min"
-        )
-
-        self.break_var = tk.StringVar(
-            value="5 min"
-        )
-
-        self.count_var = tk.StringVar(
-            value="3"
-        )
-
-        self.sound_var = tk.StringVar(
-            value="Random Sound"
-        )
-
-        self.repeat_var = tk.BooleanVar(
-            value=True
-        )
-
-        self.popup_var = tk.BooleanVar(
-            value=True
-        )
-
-        self.feedback_var = tk.StringVar(
-            value="Ready to focus!"
-        )
-
         self.build_ui()
-
-        self.bind(
-            "<Escape>",
-            self.escape
-        )
-
-        self.protocol(
-            "WM_DELETE_WINDOW",
-            self.close
-        )
-
-        # Automatically start Pomodoro
-
-        self.apply_settings()
-        self.update_status()
-
-
-    # ====================================
-    # User Interface
-    # ====================================
+        self.bind("<Escape>", self.escape); self.protocol("WM_DELETE_WINDOW", self.close)
+        self.apply_settings(auto_start=False); self.update_status()
 
     def build_ui(self):
+        p = ctk.CTkFrame(self, fg_color=LIGHT_PINK, corner_radius=0); p.pack(fill="both", expand=True)
+        hdr = ctk.CTkFrame(p, fg_color="transparent"); hdr.pack(fill="x", padx=12, pady=(8, 2))
+        logo = ctk.CTkFrame(hdr, width=32, height=32, corner_radius=10, fg_color=PINK); logo.pack(side="left"); logo.pack_propagate(False)
+        ctk.CTkLabel(logo, text="W", font=(FONT, 18, "bold"), text_color="white").pack(expand=True)
+        tf = ctk.CTkFrame(hdr, fg_color="transparent"); tf.pack(side="left", padx=8)
+        ctk.CTkLabel(tf, text="WakeSnap", font=(FONT, 18, "bold"), text_color=TEXT).pack(anchor="w")
+        ctk.CTkLabel(tf, text="Focus + local stats & friends.", font=(FONT, 9), text_color=MUTED).pack(anchor="w")
 
-        # ---------- Scrollable Container ----------
+        tabs = ctk.CTkFrame(p, fg_color="transparent"); tabs.pack(fill="x", padx=10, pady=(2, 4))
+        self.tab_timer_btn = ctk.CTkButton(tabs, text="Timer", height=26, corner_radius=10, command=lambda: self.switch_tab("timer"))
+        self.tab_timer_btn.pack(side="left", fill="x", expand=True, padx=(0, 3))
+        self.tab_stats_btn = ctk.CTkButton(tabs, text="Stats & Friends", height=26, corner_radius=10, command=lambda: self.switch_tab("stats"))
+        self.tab_stats_btn.pack(side="left", fill="x", expand=True, padx=(3, 0))
 
-        self.scroll_frame = ctk.CTkScrollableFrame(
-            self,
-            fg_color=LIGHT_PINK,
-            corner_radius=0,
-            scrollbar_fg_color=LIGHT_PINK,
-            scrollbar_button_color=PINK,
-            scrollbar_button_hover_color=DARK_PINK
+        self.timer_page = ctk.CTkFrame(p, fg_color="transparent")
+        self.stats_page = ctk.CTkFrame(p, fg_color="transparent")
+        self.build_timer_page(self.timer_page)
+        self.build_stats_page(self.stats_page)
+        self.switch_tab("timer")
+
+    def switch_tab(self, name):
+        if name == "timer":
+            self.stats_page.pack_forget()
+            self.timer_page.pack(fill="both", expand=True)
+            self.tab_timer_btn.configure(fg_color=PINK, text_color="white")
+            self.tab_stats_btn.configure(fg_color=CREAM, text_color=TEXT)
+        else:
+            self.timer_page.pack_forget()
+            self.stats_page.pack(fill="both", expand=True)
+            self.tab_stats_btn.configure(fg_color=PINK, text_color="white")
+            self.tab_timer_btn.configure(fg_color=CREAM, text_color=TEXT)
+            self.refresh_stats_ui()
+
+    def build_timer_page(self, p):
+        card = ctk.CTkFrame(p, fg_color=CREAM, corner_radius=18); card.pack(fill="x", padx=10, pady=2)
+        self.phase_label = ctk.CTkLabel(card, text="✦  TIME TO FOCUS  ✦", font=(FONT, 10, "bold"), fg_color=YELLOW, text_color=TEXT, corner_radius=12, width=150, height=22)
+        self.phase_label.pack(pady=(7, 0))
+        self.canvas = tk.Canvas(card, width=156, height=140, bg=CREAM, highlightthickness=0, bd=0); self.canvas.pack(pady=(2, 0))
+        hf = ctk.CTkFrame(card, fg_color="transparent"); hf.pack()
+        self.hearts = [ctk.CTkLabel(hf, text="♥", font=(FONT, 14), text_color=TRACK, width=18) for _ in range(4)]
+        for h in self.hearts: h.pack(side="left", padx=2)
+        sr = ctk.CTkFrame(card, fg_color="transparent"); sr.pack()
+        self.completed_label = ctk.CTkLabel(sr, text="0 sessions", font=(FONT, 9), text_color=MUTED); self.completed_label.pack(side="left", padx=4)
+        self.alert_progress = ctk.CTkLabel(sr, text="• Alerts 0/3", font=(FONT, 9), text_color=MUTED); self.alert_progress.pack(side="left", padx=4)
+        ctrl = ctk.CTkFrame(card, fg_color="transparent"); ctrl.pack(pady=(4, 7))
+        ctk.CTkButton(ctrl, text="↻", width=36, height=36, corner_radius=18, fg_color=BLUE, text_color=DARK_BLUE, command=self.reset).pack(side="left", padx=8)
+        self.pause_button = ctk.CTkButton(ctrl, text="▶", width=50, height=50, corner_radius=25, fg_color=PINK, hover_color=DARK_PINK, text_color="white", font=(FONT, 20, "bold"), command=self.toggle_pause)
+        self.pause_button.pack(side="left", padx=8)
+        ctk.CTkButton(ctrl, text="»", width=36, height=36, corner_radius=18, fg_color=YELLOW, text_color=DARK_YELLOW, command=self.skip).pack(side="left", padx=8)
+
+        df = ctk.CTkFrame(p, fg_color="transparent"); df.pack(fill="x", padx=10, pady=3); df.grid_columnconfigure((0, 1), weight=1)
+        fc = ctk.CTkFrame(df, fg_color=BLUE, corner_radius=12); fc.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
+        ctk.CTkLabel(fc, text="Focus time", font=(FONT, 10, "bold"), text_color=DARK_BLUE).pack(anchor="w", padx=8, pady=(5, 1))
+        ctk.CTkOptionMenu(fc, values=list(FOCUS_OPTIONS), variable=self.focus_var, command=self.on_opt, fg_color=CREAM, button_color="#78C6FA", text_color=DARK_BLUE, height=24).pack(fill="x", padx=6, pady=(0, 6))
+        bc = ctk.CTkFrame(df, fg_color=YELLOW, corner_radius=12); bc.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+        ctk.CTkLabel(bc, text="Break time", font=(FONT, 10, "bold"), text_color=DARK_YELLOW).pack(anchor="w", padx=8, pady=(5, 1))
+        ctk.CTkOptionMenu(bc, values=list(BREAK_OPTIONS), variable=self.break_var, command=self.on_opt, fg_color=CREAM, button_color="#F4C94F", text_color=DARK_YELLOW, height=24).pack(fill="x", padx=6, pady=(0, 6))
+
+        st = ctk.CTkFrame(p, fg_color=CREAM, corner_radius=14); st.pack(fill="x", padx=10, pady=3)
+        r1 = ctk.CTkFrame(st, fg_color="transparent"); r1.pack(fill="x", padx=10, pady=(6, 2))
+        ctk.CTkLabel(r1, text="Random alerts", font=(FONT, 10, "bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkOptionMenu(r1, values=["1", "2", "3", "4"], variable=self.count_var, command=self.on_opt, fg_color=PALE_PINK, button_color=PINK, text_color=TEXT, width=74, height=23).pack(side="right")
+        r2 = ctk.CTkFrame(st, fg_color="transparent"); r2.pack(fill="x", padx=10, pady=2)
+        ctk.CTkLabel(r2, text="Sound", font=(FONT, 10, "bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkOptionMenu(r2, values=[*SOUND_FILES, "Random Sound"], variable=self.sound_var, fg_color=PALE_PINK, button_color=PINK, text_color=TEXT, width=130, height=23).pack(side="right")
+        ctk.CTkSwitch(st, text="Friendly reminders", variable=self.popup_var, command=self.upd_pop, progress_color=PINK, text_color=TEXT, font=(FONT, 10), switch_width=30, switch_height=15).pack(anchor="w", padx=10, pady=2)
+        ctk.CTkSwitch(st, text="Auto repeat", variable=self.repeat_var, command=self.upd_rep, progress_color=PINK, text_color=TEXT, font=(FONT, 10), switch_width=30, switch_height=15).pack(anchor="w", padx=10, pady=(2, 6))
+
+        bb = ctk.CTkFrame(p, fg_color="transparent"); bb.pack(fill="x", padx=10, pady=(3, 0))
+        ctk.CTkButton(bb, text="Test in 3s", fg_color=BLUE, text_color=DARK_BLUE, height=26, command=self.test).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ctk.CTkButton(bb, text="Stop", fg_color=PINK, text_color="white", height=26, command=self.stop).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ctk.CTkLabel(p, textvariable=self.feedback_var, font=(FONT, 9), text_color=TEXT).pack(pady=(2, 0))
+        ctk.CTkLabel(p, text="✦ Make today a little sweeter. ✦", font=(FONT, 9, "italic"), text_color=MUTED).pack(pady=(0, 4))
+
+    def build_stats_page(self, p):
+        summary = ctk.CTkFrame(p, fg_color="transparent"); summary.pack(fill="x", padx=10, pady=2)
+        summary.grid_columnconfigure((0, 1), weight=1)
+        c1 = ctk.CTkFrame(summary, fg_color=BLUE, corner_radius=14); c1.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
+        ctk.CTkLabel(c1, text="Today Focus", font=(FONT, 10, "bold"), text_color=DARK_BLUE).pack(pady=(6, 0))
+        self.today_lbl = ctk.CTkLabel(c1, text="0 min", font=(FONT, 18, "bold"), text_color=DARK_BLUE); self.today_lbl.pack(pady=(0, 6))
+
+        c2 = ctk.CTkFrame(summary, fg_color=YELLOW, corner_radius=14); c2.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+        ctk.CTkLabel(c2, text="This Week", font=(FONT, 10, "bold"), text_color=DARK_YELLOW).pack(pady=(6, 0))
+        self.week_lbl = ctk.CTkLabel(c2, text="0 min", font=(FONT, 18, "bold"), text_color=DARK_YELLOW); self.week_lbl.pack(pady=(0, 6))
+
+        chart_card = ctk.CTkFrame(p, fg_color=CREAM, corner_radius=16); chart_card.pack(fill="x", padx=10, pady=3)
+        ctop = ctk.CTkFrame(chart_card, fg_color="transparent"); ctop.pack(fill="x", padx=10, pady=(7, 2))
+        self.chart_title_lbl = ctk.CTkLabel(ctop, text="Focus by Mode (7d)", font=(FONT, 11, "bold"), text_color=TEXT)
+        self.chart_title_lbl.pack(side="left")
+
+        seg = ctk.CTkFrame(ctop, fg_color="#E8E3E6", corner_radius=9)
+        seg.pack(side="right")
+        self.day_btn = ctk.CTkButton(seg, text="Day", width=44, height=22, corner_radius=8, font=(FONT, 9, "bold"), command=lambda: self.set_chart_gran("day"))
+        self.day_btn.pack(side="left", padx=1, pady=1)
+        self.week_btn = ctk.CTkButton(seg, text="Week", width=46, height=22, corner_radius=8, font=(FONT, 9, "bold"), command=lambda: self.set_chart_gran("week"))
+        self.week_btn.pack(side="left", padx=(0, 1), pady=1)
+        self._sync_gran_buttons()
+
+        self.mode_chart = tk.Canvas(chart_card, width=316, height=136, bg=CREAM, highlightthickness=0, bd=0)
+        self.mode_chart.pack(padx=8, pady=(0, 2))
+        self.mode_chart.bind("<Motion>", self._on_chart_hover)
+        self.mode_chart.bind("<Leave>", self._on_chart_leave)
+        self.legend_frame = ctk.CTkFrame(chart_card, fg_color="transparent")
+        self.legend_frame.pack(fill="x", padx=10, pady=(0, 6))
+
+        board_card = ctk.CTkFrame(p, fg_color=CREAM, corner_radius=16); board_card.pack(fill="both", expand=True, padx=10, pady=(2, 8))
+        top = ctk.CTkFrame(board_card, fg_color="transparent"); top.pack(fill="x", padx=10, pady=(7, 3))
+        ctk.CTkLabel(top, text="Friends Leaderboard", font=(FONT, 11, "bold"), text_color=TEXT).pack(side="left")
+        self.mode_btn = ctk.CTkButton(top, text="Today", width=66, height=22, corner_radius=8, fg_color=PALE_PINK, text_color=TEXT, command=self.toggle_board_mode)
+        self.mode_btn.pack(side="right")
+
+        self.rows_frame = ctk.CTkFrame(board_card, fg_color="transparent"); self.rows_frame.pack(fill="both", expand=True, padx=10, pady=1)
+        self.meta_lbl = ctk.CTkLabel(board_card, text="", font=(FONT, 9), text_color=MUTED); self.meta_lbl.pack(pady=(2, 1))
+        self.tip_lbl = ctk.CTkLabel(board_card, text="", font=(FONT, 9, "italic"), text_color=TEXT, wraplength=300); self.tip_lbl.pack(pady=(0, 6))
+
+    def _sync_gran_buttons(self):
+        is_day = self.chart_gran == "day"
+        self.day_btn.configure(
+            fg_color=PINK if is_day else "transparent",
+            hover_color=DARK_PINK if is_day else "#DCD6DA",
+            text_color="white" if is_day else "#8C8288",
+        )
+        self.week_btn.configure(
+            fg_color="transparent" if is_day else PINK,
+            hover_color="#DCD6DA" if is_day else DARK_PINK,
+            text_color="#8C8288" if is_day else "white",
         )
 
-        self.scroll_frame.pack(
-            fill="both",
-            expand=True,
-            padx=0,
-            pady=0
-        )
-
-        # All main widgets use the scrollable container.
-
-        parent = self.scroll_frame
-
-
-        # ---------- Header ----------
-
-        header = ctk.CTkFrame(
-            parent,
-            fg_color="transparent"
-        )
-
-        header.pack(
-            fill="x",
-            padx=12,
-            pady=(14, 8)
-        )
-
-        logo = ctk.CTkFrame(
-            header,
-            width=44,
-            height=44,
-            corner_radius=14,
-            fg_color=PINK
-        )
-
-        logo.pack(side="left")
-        logo.pack_propagate(False)
-
-        ctk.CTkLabel(
-            logo,
-            text="W",
-            font=(FONT, 25, "bold"),
-            text_color="white"
-        ).pack(expand=True)
-
-        title_frame = ctk.CTkFrame(
-            header,
-            fg_color="transparent"
-        )
-
-        title_frame.pack(
-            side="left",
-            padx=10
-        )
-
-        ctk.CTkLabel(
-            title_frame,
-            text="WakeSnap",
-            font=(FONT, 25, "bold"),
-            text_color=TEXT
-        ).pack(anchor="w")
-
-        ctk.CTkLabel(
-            title_frame,
-            text="Your little focus companion.",
-            font=(FONT, 10),
-            text_color=MUTED
-        ).pack(anchor="w")
-
-        ctk.CTkLabel(
-            header,
-            text="✦",
-            font=(FONT, 34),
-            text_color=YELLOW
-        ).pack(side="right")
-
-
-        # ---------- Timer Card ----------
-
-        timer_card = ctk.CTkFrame(
-            parent,
-            fg_color=CREAM,
-            corner_radius=24
-        )
-
-        timer_card.pack(
-            fill="x",
-            padx=10,
-            pady=5
-        )
-
-        self.phase_label = ctk.CTkLabel(
-            timer_card,
-            text="✦  TIME TO FOCUS  ✦",
-            font=(FONT, 11, "bold"),
-            fg_color=YELLOW,
-            text_color=TEXT,
-            corner_radius=16,
-            width=170,
-            height=28
-        )
-
-        self.phase_label.pack(
-            pady=(12, 0)
-        )
-
-
-        # ---------- Circular Timer ----------
-
-        self.canvas = tk.Canvas(
-            timer_card,
-            width=250,
-            height=240,
-            bg=CREAM,
-            highlightthickness=0,
-            bd=0
-        )
-
-        self.canvas.pack(
-            pady=(2, 0)
-        )
-
-
-        # ---------- Pomodoro Hearts ----------
-
-        hearts_frame = ctk.CTkFrame(
-            timer_card,
-            fg_color="transparent"
-        )
-
-        hearts_frame.pack()
-
-        self.hearts = []
-
-        for _ in range(4):
-
-            heart = ctk.CTkLabel(
-                hearts_frame,
-                text="♥",
-                font=(FONT, 22),
-                text_color=TRACK,
-                width=24
-            )
-
-            heart.pack(
-                side="left",
-                padx=3
-            )
-
-            self.hearts.append(heart)
-
-        self.completed_label = ctk.CTkLabel(
-            timer_card,
-            text="0 sessions completed",
-            font=(FONT, 11),
-            text_color=MUTED
-        )
-
-        self.completed_label.pack()
-
-        self.alert_progress = ctk.CTkLabel(
-            timer_card,
-            text="Alerts: 0 / 3",
-            font=(FONT, 10),
-            text_color=MUTED
-        )
-
-        self.alert_progress.pack()
-
-
-        # ---------- Timer Buttons ----------
-
-        controls = ctk.CTkFrame(
-            timer_card,
-            fg_color="transparent"
-        )
-
-        controls.pack(
-            pady=(5, 12)
-        )
-
-        ctk.CTkButton(
-            controls,
-            text="↻",
-            width=44,
-            height=44,
-            corner_radius=22,
-            fg_color=BLUE,
-            hover_color="#8ACDFA",
-            text_color=DARK_BLUE,
-            font=(FONT, 25, "bold"),
-            command=self.reset
-        ).pack(
-            side="left",
-            padx=10
-        )
-
-        self.pause_button = ctk.CTkButton(
-            controls,
-            text="Ⅱ",
-            width=60,
-            height=60,
-            corner_radius=30,
-            fg_color=PINK,
-            hover_color=DARK_PINK,
-            text_color="white",
-            font=(FONT, 26, "bold"),
-            command=self.toggle_pause
-        )
-
-        self.pause_button.pack(
-            side="left",
-            padx=10
-        )
-
-        ctk.CTkButton(
-            controls,
-            text="»",
-            width=44,
-            height=44,
-            corner_radius=22,
-            fg_color=YELLOW,
-            hover_color="#FFD967",
-            text_color=DARK_YELLOW,
-            font=(FONT, 25, "bold"),
-            command=self.skip
-        ).pack(
-            side="left",
-            padx=10
-        )
-
-
-        # ---------- Focus and Break Cards ----------
-
-        duration_frame = ctk.CTkFrame(
-            parent,
-            fg_color="transparent"
-        )
-
-        duration_frame.pack(
-            fill="x",
-            padx=10,
-            pady=5
-        )
-
-        duration_frame.grid_columnconfigure(
-            0,
-            weight=1
-        )
-
-        duration_frame.grid_columnconfigure(
-            1,
-            weight=1
-        )
-
-        focus_card = ctk.CTkFrame(
-            duration_frame,
-            fg_color=BLUE,
-            corner_radius=16
-        )
-
-        focus_card.grid(
-            row=0,
-            column=0,
-            sticky="nsew",
-            padx=(0, 4)
-        )
-
-        ctk.CTkLabel(
-            focus_card,
-            text="Focus time",
-            font=(FONT, 12, "bold"),
-            text_color=DARK_BLUE
-        ).pack(
-            anchor="w",
-            padx=12,
-            pady=(8, 2)
-        )
-
-        ctk.CTkOptionMenu(
-            focus_card,
-            values=list(FOCUS_OPTIONS.keys()),
-            variable=self.focus_var,
-            command=self.apply_settings,
-            fg_color=CREAM,
-            button_color="#78C6FA",
-            button_hover_color="#59B5F2",
-            text_color=DARK_BLUE,
-            dropdown_fg_color=CREAM,
-            dropdown_text_color=DARK_BLUE,
-            dropdown_hover_color=BLUE,
-            corner_radius=10,
-            width=110,
-            height=28,
-            font=(FONT, 12)
-        ).pack(
-            fill="x",
-            padx=10,
-            pady=(0, 10)
-        )
-
-        break_card = ctk.CTkFrame(
-            duration_frame,
-            fg_color=YELLOW,
-            corner_radius=16
-        )
-
-        break_card.grid(
-            row=0,
-            column=1,
-            sticky="nsew",
-            padx=(4, 0)
-        )
-
-        ctk.CTkLabel(
-            break_card,
-            text="Break time",
-            font=(FONT, 12, "bold"),
-            text_color=DARK_YELLOW
-        ).pack(
-            anchor="w",
-            padx=12,
-            pady=(8, 2)
-        )
-
-        ctk.CTkOptionMenu(
-            break_card,
-            values=list(BREAK_OPTIONS.keys()),
-            variable=self.break_var,
-            command=self.apply_settings,
-            fg_color=CREAM,
-            button_color="#F4C94F",
-            button_hover_color="#E9B936",
-            text_color=DARK_YELLOW,
-            dropdown_fg_color=CREAM,
-            dropdown_text_color=DARK_YELLOW,
-            dropdown_hover_color=YELLOW,
-            corner_radius=10,
-            width=110,
-            height=28,
-            font=(FONT, 12)
-        ).pack(
-            fill="x",
-            padx=10,
-            pady=(0, 10)
-        )
-
-
-        # ---------- Settings Card ----------
-
-        settings = ctk.CTkFrame(
-            parent,
-            fg_color=CREAM,
-            corner_radius=18
-        )
-
-        settings.pack(
-            fill="x",
-            padx=10,
-            pady=5
-        )
-
-        # Random alerts
-
-        alert_row = ctk.CTkFrame(
-            settings,
-            fg_color="transparent"
-        )
-
-        alert_row.pack(
-            fill="x",
-            padx=12,
-            pady=(10, 4)
-        )
-
-        ctk.CTkLabel(
-            alert_row,
-            text="Random alerts",
-            font=(FONT, 12, "bold"),
-            text_color=TEXT
-        ).pack(side="left")
-
-        ctk.CTkOptionMenu(
-            alert_row,
-            values=[
-                "0", "1", "2", "3", "4",
-                "5", "6", "8", "10",
-                "15", "20"
-            ],
-            variable=self.count_var,
-            command=self.apply_settings,
-            fg_color=PALE_PINK,
-            button_color=PINK,
-            button_hover_color=DARK_PINK,
-            text_color=TEXT,
-            dropdown_fg_color=CREAM,
-            dropdown_text_color=TEXT,
-            dropdown_hover_color=LIGHT_PINK,
-            width=85,
-            height=27,
-            corner_radius=9
-        ).pack(side="right")
-
-        self.add_divider(settings)
-
-        # Sound selection
-
-        sound_row = ctk.CTkFrame(
-            settings,
-            fg_color="transparent"
-        )
-
-        sound_row.pack(
-            fill="x",
-            padx=12,
-            pady=4
-        )
-
-        ctk.CTkLabel(
-            sound_row,
-            text="Sound",
-            font=(FONT, 12, "bold"),
-            text_color=TEXT
-        ).pack(side="left")
-
-        ctk.CTkOptionMenu(
-            sound_row,
-            values=[
-                *SOUND_FILES.keys(),
-                "Random Sound"
-            ],
-            variable=self.sound_var,
-            fg_color=PALE_PINK,
-            button_color=PINK,
-            button_hover_color=DARK_PINK,
-            text_color=TEXT,
-            dropdown_fg_color=CREAM,
-            dropdown_text_color=TEXT,
-            dropdown_hover_color=LIGHT_PINK,
-            width=145,
-            height=27,
-            corner_radius=9
-        ).pack(side="right")
-
-        self.add_divider(settings)
-
-        # Reminder popup switch
-
-        ctk.CTkSwitch(
-            settings,
-            text="Friendly reminders",
-            variable=self.popup_var,
-            command=self.update_popup,
-            progress_color=PINK,
-            button_color="white",
-            button_hover_color=PALE_PINK,
-            fg_color=TRACK,
-            text_color=TEXT,
-            font=(FONT, 12),
-            switch_width=34,
-            switch_height=18
-        ).pack(
-            anchor="w",
-            padx=12,
-            pady=5
-        )
-
-        # Auto repeat switch
-
-        ctk.CTkSwitch(
-            settings,
-            text="Auto repeat",
-            variable=self.repeat_var,
-            command=self.update_repeat,
-            progress_color=PINK,
-            button_color="white",
-            button_hover_color=PALE_PINK,
-            fg_color=TRACK,
-            text_color=TEXT,
-            font=(FONT, 12),
-            switch_width=34,
-            switch_height=18
-        ).pack(
-            anchor="w",
-            padx=12,
-            pady=(4, 10)
-        )
-
-
-        # ---------- Test and Stop Buttons ----------
-
-        bottom_buttons = ctk.CTkFrame(
-            parent,
-            fg_color="transparent"
-        )
-
-        bottom_buttons.pack(
-            fill="x",
-            padx=10,
-            pady=(5, 0)
-        )
-
-        ctk.CTkButton(
-            bottom_buttons,
-            text="Test in 3s",
-            fg_color=BLUE,
-            hover_color="#8ACDFA",
-            text_color=DARK_BLUE,
-            font=(FONT, 12, "bold"),
-            corner_radius=12,
-            width=110,
-            height=30,
-            command=self.test
-        ).pack(
-            side="left",
-            fill="x",
-            expand=True,
-            padx=(0, 4)
-        )
-
-        ctk.CTkButton(
-            bottom_buttons,
-            text="Stop",
-            fg_color=PINK,
-            hover_color=DARK_PINK,
-            text_color="white",
-            font=(FONT, 12, "bold"),
-            corner_radius=12,
-            width=110,
-            height=30,
-            command=self.stop
-        ).pack(
-            side="left",
-            fill="x",
-            expand=True,
-            padx=(4, 0)
-        )
-
-
-        # ---------- Feedback ----------
-
-        ctk.CTkLabel(
-            parent,
-            textvariable=self.feedback_var,
-            font=(FONT, 10),
-            text_color=TEXT,
-            wraplength=280
-        ).pack(
-            pady=(4, 0)
-        )
-
-        ctk.CTkLabel(
-            parent,
-            text="✦ Make today a little sweeter. ✦",
-            font=(FONT, 10, "italic"),
-            text_color=MUTED
-        ).pack(
-            pady=(0, 14)
-        )
-
-
-    # ====================================
-    # Divider
-    # ====================================
-
-    def add_divider(self, parent):
-
-        ctk.CTkFrame(
-            parent,
-            height=1,
-            fg_color=TRACK
-        ).pack(
-            fill="x",
-            padx=12,
-            pady=3
-        )
-
-
-    # ====================================
-    # Circular Timer Drawing
-    # ====================================
+    def set_chart_gran(self, gran):
+        self.chart_gran = gran
+        self._sync_gran_buttons()
+        self.chart_title_lbl.configure(text="Focus by Mode (6w)" if gran == "week" else "Focus by Mode (7d)")
+        self.draw_daily_mode_chart()
+
+    def _on_chart_hover(self, event):
+        c = self.mode_chart
+        c.delete("tooltip")
+        hit = None
+        for x0, y0, x1, y1, cx, top_y, info in self._bar_hitboxes:
+            if x0 - 4 <= event.x <= x1 + 4 and y0 - 8 <= event.y <= y1 + 8:
+                hit = (cx, top_y, info)
+                break
+        if not hit:
+            return
+        cx, top_y, info = hit
+        text = f"sessions {info.get('sessions', 0)} · alert {info.get('alerts', 0)} · skip {info.get('skips', 0)}"
+        tw = max(136, len(text) * 6 + 14)
+        th = 22
+        bx0 = max(6, min(316 - tw - 6, cx - tw / 2))
+        bx1 = bx0 + tw
+        by0 = max(2, top_y - th - 6)
+        by1 = by0 + th
+        c.create_rectangle(bx0, by0, bx1, by1, fill=TEXT, outline=CREAM, width=1, tags="tooltip")
+        c.create_text((bx0 + bx1) / 2, (by0 + by1) / 2, text=text, fill="white", font=(FONT, 8, "bold"), tags="tooltip")
+
+    def _on_chart_leave(self, _=None):
+        self.mode_chart.delete("tooltip")
+
+    def draw_daily_mode_chart(self):
+        c = self.mode_chart
+        c.delete("all")
+        self._bar_hitboxes = []
+        days, day_modes, mode_labels, events = self.stats.chart_series(self.chart_gran)
+        w, h = 316, 136
+        pad_l, pad_r, pad_t, pad_b = 12, 10, 26, 22
+        plot_h = h - pad_t - pad_b
+        totals = [sum(m.values()) for m in day_modes]
+        max_val = max(totals) if totals and max(totals) > 0 else 60
+
+        c.create_line(pad_l, h - pad_b, w - pad_r, h - pad_b, fill=TRACK, width=1.5)
+        slot_w = (w - pad_l - pad_r) / len(days)
+        bar_w = min(24, slot_w * 0.62)
+
+        color_map = {lbl: MODE_COLORS[i % len(MODE_COLORS)] for i, lbl in enumerate(mode_labels)}
+        for i, (day_lbl, m_dict, total, ev) in enumerate(zip(days, day_modes, totals, events)):
+            cx = pad_l + (i + 0.5) * slot_w
+            x0, x1 = cx - bar_w / 2, cx + bar_w / 2
+            cur_y = h - pad_b
+            bar_top = cur_y
+            for lbl in mode_labels:
+                mins = m_dict.get(lbl, 0)
+                if mins <= 0:
+                    continue
+                seg_h = max(2, (mins / max_val) * plot_h)
+                y0 = cur_y - seg_h
+                c.create_rectangle(x0, y0, x1, cur_y, fill=color_map[lbl], outline=CREAM, width=1)
+                cur_y = y0
+                bar_top = y0
+            if total > 0:
+                c.create_text(cx, max(pad_t - 4, cur_y - 7), text=str(total), fill=TEXT, font=(FONT, 7, "bold"))
+                self._bar_hitboxes.append((x0, bar_top, x1, h - pad_b, cx, bar_top, ev))
+            c.create_text(cx, h - 10, text=day_lbl, fill=MUTED, font=(FONT, 8))
+
+        for widget in self.legend_frame.winfo_children():
+            widget.destroy()
+        if not mode_labels:
+            ctk.CTkLabel(self.legend_frame, text="Complete a focus session to record modes.", font=(FONT, 8), text_color=MUTED).pack(anchor="w")
+            return
+        for lbl in mode_labels[:4]:
+            chip = ctk.CTkFrame(self.legend_frame, fg_color="transparent")
+            chip.pack(side="left", padx=(0, 8))
+            dot = tk.Canvas(chip, width=8, height=8, bg=CREAM, highlightthickness=0)
+            dot.pack(side="left", padx=(0, 3))
+            dot.create_oval(1, 1, 7, 7, fill=color_map[lbl], outline="")
+            ctk.CTkLabel(chip, text=lbl, font=(FONT, 8), text_color=TEXT).pack(side="left")
+
+    def toggle_board_mode(self):
+        self.board_mode = "week" if self.board_mode == "today" else "today"
+        self.mode_btn.configure(text="This Week" if self.board_mode == "week" else "Today")
+        self.refresh_stats_ui()
+
+    def refresh_stats_ui(self):
+        t_min, w_min = self.stats.today_minutes(), self.stats.week_minutes()
+        self.today_lbl.configure(text=f"{t_min} min")
+        self.week_lbl.configure(text=f"{w_min} min")
+        self.draw_daily_mode_chart()
+        for w in self.rows_frame.winfo_children():
+            w.destroy()
+        rows = self.stats.leaderboard(self.board_mode)
+        for idx, r in enumerate(rows, start=1):
+            row = ctk.CTkFrame(self.rows_frame, fg_color=PALE_PINK if r["is_me"] else "#FFFFFF", corner_radius=9)
+            row.pack(fill="x", pady=2)
+            ctk.CTkLabel(row, text=f"#{idx}  {r['name']}", font=(FONT, 10, "bold" if r["is_me"] else "normal"), text_color=TEXT).pack(side="left", padx=9, pady=4)
+            ctk.CTkLabel(row, text=f"{r['mins']} min", font=(FONT, 10, "bold"), text_color=DARK_BLUE if not r["is_me"] else PINK).pack(side="right", padx=9, pady=4)
+        skips = self.stats.data.get("skips", 0)
+        alerts = self.stats.data.get("alerts", 0)
+        self.meta_lbl.configure(text=f"Local only • Alerts: {alerts} • Skips: {skips}")
+        self.tip_lbl.configure(text=self.stats.feedback_tip())
 
     def draw_timer(self):
-
         self.canvas.delete("all")
-
-        cx = 125
-        cy = 120
-        radius = 100
-
-        remaining = math.ceil(
-            self.scheduler.seconds_left()
-        )
-
-        hours, remainder = divmod(
-            remaining,
-            3600
-        )
-
-        minutes, seconds = divmod(
-            remainder,
-            60
-        )
-
-        if hours > 0:
-
-            timer_text = (
-                f"{hours:02d}:"
-                f"{minutes:02d}:"
-                f"{seconds:02d}"
-            )
-
-            timer_font = 30
-
-        else:
-
-            timer_text = (
-                f"{minutes:02d}:"
-                f"{seconds:02d}"
-            )
-
-            timer_font = 43
-
-        is_focus = (
-            self.scheduler.phase == "Focus"
-        )
-
-        ring_color = (
-            PINK if is_focus else "#78C6FA"
-        )
-
-        background = (
-            PALE_PINK if is_focus else "#EAF7FF"
-        )
-
-        track_color = (
-            TRACK if is_focus else "#D4EDFF"
-        )
-
-        # Circle background
-
-        self.canvas.create_oval(
-            cx - radius,
-            cy - radius,
-            cx + radius,
-            cy + radius,
-            fill=background,
-            outline=track_color,
-            width=10
-        )
-
-        # Circular progress ring
-
-        progress = self.scheduler.progress()
-
-        extent = -360 * progress
-
-        if progress >= 0.999:
-
-            self.canvas.create_oval(
-                cx - radius,
-                cy - radius,
-                cx + radius,
-                cy + radius,
-                outline=ring_color,
-                width=10
-            )
-
-        elif progress > 0:
-
-            self.canvas.create_arc(
-                cx - radius,
-                cy - radius,
-                cx + radius,
-                cy + radius,
-                start=90,
-                extent=extent,
-                style="arc",
-                outline=ring_color,
-                width=10
-            )
-
-        # Clock tick marks
-
-        for index in range(60):
-
-            angle = math.radians(
-                index * 6 - 90
-            )
-
-            outer_radius = 82
-
-            inner_radius = (
-                74 if index % 5 == 0 else 78
-            )
-
-            x1 = cx + math.cos(angle) * outer_radius
-            y1 = cy + math.sin(angle) * outer_radius
-
-            x2 = cx + math.cos(angle) * inner_radius
-            y2 = cy + math.sin(angle) * inner_radius
-
-            self.canvas.create_line(
-                x1,
-                y1,
-                x2,
-                y2,
-                fill=(
-                    "#F3A8C9"
-                    if is_focus
-                    else "#9ACFEE"
-                ),
-                width=(
-                    2 if index % 5 == 0 else 1
-                )
-            )
-
-        # Yellow progress indicator
-
-        if progress > 0:
-
-            angle = math.radians(
-                -90 + 360 * progress
-            )
-
-            dot_x = (
-                cx + math.cos(angle) * radius
-            )
-
-            dot_y = (
-                cy + math.sin(angle) * radius
-            )
-
-            self.canvas.create_oval(
-                dot_x - 7,
-                dot_y - 7,
-                dot_x + 7,
-                dot_y + 7,
-                fill=YELLOW,
-                outline=CREAM,
-                width=2
-            )
-
-        # Status message
-
-        if self.scheduler.state == "Paused":
-
-            status_text = "Paused"
-
-        elif self.scheduler.state == "Idle":
-
-            status_text = "Stopped"
-
-        elif self.scheduler.state == "Finished":
-
-            status_text = "Completed!"
-
-        elif is_focus:
-
-            status_text = "Stay focused!"
-
-        else:
-
-            status_text = "Take it easy."
-
-        self.canvas.create_text(
-            cx,
-            cy - 38,
-            text=status_text,
-            fill=MUTED,
-            font=(FONT, 12)
-        )
-
-        # Countdown text
-
-        self.canvas.create_text(
-            cx,
-            cy + 2,
-            text=timer_text,
-            fill=TEXT,
-            font=(FONT, timer_font, "bold")
-        )
-
-        self.canvas.create_text(
-            cx,
-            cy + 40,
-            text=(
-                "You've got this!"
-                if is_focus
-                else "Enjoy your break."
-            ),
-            fill=MUTED,
-            font=(FONT, 11)
-        )
-
-
-    # ====================================
-    # Reminder Functions
-    # ====================================
-
-    def notify(self, messages):
-
-        try:
-
-            self.audio.play_sound(
-                self.sound_var.get()
-            )
-
-            self.feedback_var.set(
-                "Reminder triggered."
-            )
-
-        except (OSError, pygame.error) as error:
-
-            self.feedback_var.set(
-                str(error)
-            )
-
-        if self.popup_var.get():
-
-            self.popup.show(messages)
-
-    def trigger(self):
-
-        self.notify(
-            REMINDER_MESSAGES
-        )
-
-    def phase_changed(self, phase):
-
-        if phase == "Focus":
-
-            self.notify(
-                FOCUS_MESSAGES
-            )
-
-        elif phase == "Break":
-
-            self.notify(
-                BREAK_MESSAGES
-            )
-
-        elif phase == "Long Break":
-
-            self.notify(
-                LONG_BREAK_MESSAGES
-            )
-
-        elif phase == "Finished":
-
-            self.notify([
-                "Great work! Your session is complete."
-            ])
-
-    def dismiss_reminder(self):
-
-        self.audio.stop_sound()
-
-        self.feedback_var.set(
-            "Reminder dismissed."
-        )
-
-
-    # ====================================
-    # Timer Controls
-    # ====================================
-
-    def apply_settings(self, event=None):
-
-        self.audio.stop_sound()
-        self.popup.close()
-
-        self.scheduler.start(
-            FOCUS_OPTIONS[
-                self.focus_var.get()
-            ],
-            BREAK_OPTIONS[
-                self.break_var.get()
-            ],
-            int(self.count_var.get()),
-            self.repeat_var.get()
-        )
-
-        self.feedback_var.set(
-            "Focus session started."
-        )
-
+        cx, cy, r = 78, 70, 55
+        rem = math.ceil(self.scheduler.left()); h, rem = divmod(rem, 3600); m, s = divmod(rem, 60)
+        txt = f"{h:02d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+        foc = self.scheduler.phase == "Focus"
+        ring, bg, tr = (PINK, PALE_PINK, TRACK) if foc else ("#78C6FA", "#EAF7FF", "#D4EDFF")
+        self.canvas.create_oval(cx-r, cy-r, cx+r, cy+r, fill=bg, outline=tr, width=7)
+        prog = self.scheduler.progress()
+        if prog >= 0.999: self.canvas.create_oval(cx-r, cy-r, cx+r, cy+r, outline=ring, width=7)
+        elif prog > 0: self.canvas.create_arc(cx-r, cy-r, cx+r, cy+r, start=90, extent=-360*prog, style="arc", outline=ring, width=7)
+        if prog > 0:
+            a = math.radians(-90 + 360*prog); dx, dy = cx + math.cos(a)*r, cy + math.sin(a)*r
+            self.canvas.create_oval(dx-5, dy-5, dx+5, dy+5, fill=YELLOW, outline=CREAM, width=1.5)
+        st = {"Paused": "Paused", "Idle": "Ready", "Finished": "Completed!"}.get(self.scheduler.state, "Stay focused!" if foc else "Take it easy.")
+        self.canvas.create_text(cx, cy-21, text=st, fill=MUTED, font=(FONT, 9))
+        self.canvas.create_text(cx, cy+2, text=txt, fill=TEXT, font=(FONT, 17 if h else 24, "bold"))
+        self.canvas.create_text(cx, cy+23, text="Press ▶" if self.scheduler.state == "Idle" else ("Focused!" if foc else "Break"), fill=MUTED, font=(FONT, 8))
+
+    def notify(self, msgs):
+        self.stats.record_alert()
+        try: self.audio.play_sound(self.sound_var.get()); self.feedback_var.set("Reminder triggered.")
+        except Exception as e: self.feedback_var.set(str(e))
+        if self.popup_var.get(): self.popup.show(msgs)
+    def trigger(self): self.notify(REMINDER_MESSAGES)
+    def on_session_complete(self, focus_minutes):
+        mode_label = self.focus_var.get()
+        self.stats.add_focus_minutes(focus_minutes, mode_label=mode_label)
+        try: self.audio.play_finish_sound(); self.feedback_var.set(f"+{focus_minutes}m ({mode_label}) saved!")
+        except Exception as e: self.feedback_var.set(str(e))
+        if self.popup_var.get(): self.popup.show(["Great job! Session completed."])
+    def phase_changed(self, ph):
+        if ph == "Focus":
+            self.notify(["Ready for another focus session?", "Let's get back to it!"])
+        elif ph == "Finished":
+            self.notify(["Great work! Your session is complete."])
+    def dismiss_reminder(self): self.audio.stop_sound(); self.feedback_var.set("Reminder dismissed.")
+    def on_opt(self, _=None): self.apply_settings(auto_start=self.scheduler.state == "Timing")
+    def apply_settings(self, _=None, auto_start=True):
+        self.audio.stop_sound(); self.popup.close()
+        f, b, c, rep = FOCUS_OPTIONS[self.focus_var.get()], BREAK_OPTIONS[self.break_var.get()], int(self.count_var.get()), self.repeat_var.get()
+        if auto_start: self.scheduler.start(f, b, c, rep); self.feedback_var.set("Focus session started.")
+        else: self.scheduler.preview(f, b, c, rep); self.feedback_var.set("Choose options and press ▶ to start.")
     def toggle_pause(self):
-
-        if self.scheduler.state == "Timing":
-
-            self.scheduler.pause()
-            self.scheduler.cancel_test()
-
-            self.audio.stop_sound()
-            self.popup.close()
-
-            self.feedback_var.set(
-                "Paused."
-            )
-
-        elif self.scheduler.state == "Paused":
-
-            self.scheduler.resume()
-
-            self.feedback_var.set(
-                "Resumed."
-            )
-
-        else:
-
-            self.apply_settings()
-
+        if self.scheduler.state == "Timing": self.scheduler.pause(); self.audio.stop_sound(); self.popup.close(); self.feedback_var.set("Paused.")
+        elif self.scheduler.state == "Paused": self.scheduler.resume(); self.feedback_var.set("Resumed.")
+        else: self.apply_settings(auto_start=True)
     def skip(self):
-
-        self.audio.stop_sound()
-        self.popup.close()
-
-        self.scheduler.skip()
-
-    def reset(self):
-
-        self.audio.stop_sound()
-        self.popup.close()
-
-        self.scheduler.start(
-            FOCUS_OPTIONS[
-                self.focus_var.get()
-            ],
-            BREAK_OPTIONS[
-                self.break_var.get()
-            ],
-            int(self.count_var.get()),
-            self.repeat_var.get(),
-            reset_count=True
-        )
-
-        self.feedback_var.set(
-            "Pomodoro timer reset."
-        )
-
-    def stop(self):
-
-        self.scheduler.stop()
-
-        self.audio.stop_sound()
-        self.popup.close()
-
-        self.feedback_var.set(
-            "Pomodoro timer stopped."
-        )
-
-    def test(self):
-
-        self.scheduler.test_in_3s()
-
-        self.feedback_var.set(
-            "Test reminder in 3 seconds."
-        )
-
-    def update_repeat(self):
-
-        self.scheduler.repeat = (
-            self.repeat_var.get()
-        )
-
-    def update_popup(self):
-
-        if not self.popup_var.get():
-
-            self.popup.close()
-
-    def escape(self, event=None):
-
-        self.scheduler.cancel_test()
-
-        self.audio.stop_sound()
-        self.popup.close()
-
-        self.feedback_var.set(
-            "Reminder dismissed."
-        )
-
-        return "break"
-
-
-    # ====================================
-    # Update Interface
-    # ====================================
-
+        if self.scheduler.phase == "Focus" and self.scheduler.state in ("Timing", "Paused"):
+            self.stats.record_skip()
+        self.audio.stop_sound(); self.popup.close(); self.scheduler.skip()
+    def reset(self): self.audio.stop_sound(); self.popup.close(); self.scheduler.start(FOCUS_OPTIONS[self.focus_var.get()], BREAK_OPTIONS[self.break_var.get()], int(self.count_var.get()), self.repeat_var.get(), True); self.feedback_var.set("Reset.")
+    def stop(self): self.scheduler.stop(); self.audio.stop_sound(); self.popup.close(); self.feedback_var.set("Stopped.")
+    def test(self): self.scheduler.test_3s(); self.feedback_var.set("Test reminder in 3s.")
+    def upd_rep(self): self.scheduler.repeat = self.repeat_var.get()
+    def upd_pop(self):
+        if not self.popup_var.get(): self.popup.close()
+    def escape(self, _=None): self.scheduler.cancel_test(); self.audio.stop_sound(); self.popup.close(); return "break"
     def update_status(self):
-
-        self.draw_timer()
-
-        phase = self.scheduler.phase
-
-        if phase == "Focus":
-
-            self.phase_label.configure(
-                text="✦  TIME TO FOCUS  ✦",
-                fg_color=YELLOW,
-                text_color=TEXT
-            )
-
-            self.alert_progress.configure(
-                text=(
-                    f"Alerts: "
-                    f"{self.scheduler.played_count}"
-                    f" / {self.scheduler.alert_count}"
-                )
-            )
-
-        elif phase == "Long Break":
-
-            self.phase_label.configure(
-                text="✦  LONG BREAK  ✦",
-                fg_color=BLUE,
-                text_color=DARK_BLUE
-            )
-
-            self.alert_progress.configure(
-                text="Enjoy your long break!"
-            )
-
-        else:
-
-            self.phase_label.configure(
-                text="✦  TAKE A BREAK  ✦",
-                fg_color=BLUE,
-                text_color=DARK_BLUE
-            )
-
-            self.alert_progress.configure(
-                text="Random alerts paused."
-            )
-
-        # Update play / pause button
-
-        if self.scheduler.state == "Timing":
-
-            self.pause_button.configure(
-                text="Ⅱ"
-            )
-
-        else:
-
-            self.pause_button.configure(
-                text="▶"
-            )
-
-        # Completed Pomodoros
-
-        completed = (
-            self.scheduler.completed_pomodoros
-        )
-
-        self.completed_label.configure(
-            text=f"{completed} sessions completed"
-        )
-
-        heart_count = (
-            completed
-            % POMODOROS_BEFORE_LONG_BREAK
-        )
-
-        if (
-            phase == "Long Break"
-            and completed > 0
-        ):
-
-            heart_count = 4
-
-        for index, heart in enumerate(self.hearts):
-
-            heart.configure(
-                text_color=(
-                    PINK
-                    if index < heart_count
-                    else TRACK
-                )
-            )
-
-        self.update_id = self.after(
-            100,
-            self.update_status
-        )
-
-
-    # ====================================
-    # Close Application
-    # ====================================
-
+        if self.timer_page.winfo_ismapped():
+            self.draw_timer()
+            foc = self.scheduler.phase == "Focus"
+            self.phase_label.configure(text="✦  TIME TO FOCUS  ✦" if foc else "✦  TAKE A BREAK  ✦", fg_color=YELLOW if foc else BLUE, text_color=TEXT if foc else DARK_BLUE)
+            self.alert_progress.configure(text=f"• Alerts {self.scheduler.played}/{self.scheduler.alert_cnt}" if foc else "• Alerts off")
+            self.pause_button.configure(text="Ⅱ" if self.scheduler.state == "Timing" else "▶")
+            c = self.scheduler.completed; self.completed_label.configure(text=f"{c} sessions")
+            hc = 4 if (not foc and c > 0 and c % 4 == 0) else (c % 4)
+            for i, h in enumerate(self.hearts): h.configure(text_color=PINK if i < hc else TRACK)
+        self.update_id = self.after(100, self.update_status)
     def close(self):
-
-        if self.update_id is not None:
-
-            self.after_cancel(
-                self.update_id
-            )
-
-            self.update_id = None
-
-        self.scheduler.stop()
-
-        self.audio.stop_sound()
-        self.popup.close()
-
-        if pygame.mixer.get_init():
-
-            pygame.mixer.quit()
-
+        if self.update_id: self.after_cancel(self.update_id)
+        self.scheduler.stop(); self.audio.stop_sound(); self.popup.close()
+        if pygame.mixer.get_init(): pygame.mixer.quit()
         self.destroy()
 
 
-# ========================================
-# Run Application
-# ========================================
-
 if __name__ == "__main__":
-
-    app = WakeSnap()
-
-    app.mainloop()
+    WakeSnap().mainloop()
