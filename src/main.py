@@ -175,8 +175,9 @@ class StatsStore:
 
 
 class AudioPlayer:
-    def __init__(self, sound_dir):
-        self.sound_dir, self.channel = sound_dir, None
+    def __init__(self, sound_dir: Path):
+        self.sound_dir = sound_dir
+        self.channel = None
 
     def _play_path(self, path: Path):
         if not path.is_file():
@@ -184,8 +185,45 @@ class AudioPlayer:
         if not pygame.mixer.get_init():
             pygame.mixer.init()
         sound = pygame.mixer.Sound(str(path))
-        sound.set_volume(0.4)
+        sound.set_volume(0.45)
+        self.stop_sound()
         self.channel = sound.play()
+
+    def list_alert_names(self) -> list[str]:
+        names = [k for k, fn in SOUND_FILES.items() if (self.sound_dir / fn).is_file()]
+        if self.sound_dir.is_dir():
+            known = set(SOUND_FILES.values())
+            for p in sorted(self.sound_dir.iterdir(), key=lambda x: x.name.lower()):
+                if p.is_file() and p.suffix.lower() in AUDIO_EXTS and p.name not in known:
+                    names.append(p.stem)
+        return [*names, "Random Sound"]
+
+    def list_finish_map(self) -> dict[str, Path]:
+        finish_dir = self.sound_dir / "finish"
+        if not finish_dir.is_dir():
+            return {}
+        return {
+            p.stem: p
+            for p in sorted(finish_dir.iterdir(), key=lambda x: x.name.lower())
+            if p.is_file() and p.suffix.lower() in AUDIO_EXTS
+        }
+
+    def preview_alert(self, sel: str):
+        if sel == "Random Sound":
+            return
+        if sel in SOUND_FILES:
+            p = self.sound_dir / SOUND_FILES[sel]
+        else:
+            p = next((x for x in self.sound_dir.iterdir() if x.is_file() and x.suffix.lower() in AUDIO_EXTS and x.stem == sel), None)
+        if p:
+            self._play_path(p)
+
+    def preview_finish(self, sel: str):
+        if sel == "Random Finish":
+            return
+        p = self.list_finish_map().get(sel)
+        if p:
+            self._play_path(p)
 
     def play_sound(self, sel):
         self.stop_sound()
@@ -200,22 +238,30 @@ class AudioPlayer:
                 raise FileNotFoundError("No sound files found.")
             fn = random.choice(pool)
         else:
-            fn = SOUND_FILES[sel]
+            fn = SOUND_FILES.get(sel)
+            if not fn:
+                match = next((p.name for p in self.sound_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXTS and p.stem == sel), None)
+                if not match:
+                    raise FileNotFoundError(f"Sound not found: {sel}")
+                fn = match
         self._play_path(self.sound_dir / fn)
 
-    def play_finish_sound(self):
+    def play_finish_sound(self, sel: str = "Random Finish"):
         self.stop_sound()
-        finish_dir = self.sound_dir / "finish"
-        if not finish_dir.is_dir():
+        fmap = self.list_finish_map()
+        if not fmap:
             return
-        candidates = [p for p in finish_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXTS]
-        if not candidates:
+        if sel != "Random Finish" and sel in fmap:
+            self._play_path(fmap[sel])
             return
-        self._play_path(random.choice(candidates))
+        self._play_path(random.choice(list(fmap.values())))
 
     def stop_sound(self):
         if self.channel:
-            self.channel.stop()
+            try:
+                self.channel.stop()
+            except Exception:
+                pass
             self.channel = None
 
 
@@ -338,7 +384,9 @@ class WakeSnap(ctk.CTk):
         self.bee_guide = BeeEyeGuide(self, icon_path=bee_icon if bee_icon.exists() else None)
         self.scheduler = Scheduler(self, self.trigger, self.phase_changed, on_session_complete=self.on_session_complete)
         self.focus_var, self.break_var, self.count_var = tk.StringVar(value="25 min"), tk.StringVar(value="5 min"), tk.StringVar(value="3")
-        self.sound_var, self.repeat_var, self.popup_var = tk.StringVar(value="Random Sound"), tk.BooleanVar(value=True), tk.BooleanVar(value=True)
+        self.sound_var = tk.StringVar(value="Random Sound")
+        self.finish_var = tk.StringVar(value="Random Finish")
+        self.repeat_var, self.popup_var = tk.BooleanVar(value=True), tk.BooleanVar(value=True)
         self.feedback_var = tk.StringVar(value="Choose options and press ▶ to start.")
         self.board_mode = "today"
         self.chart_gran = "day"
@@ -411,9 +459,20 @@ class WakeSnap(ctk.CTk):
         r1 = ctk.CTkFrame(st, fg_color="transparent"); r1.pack(fill="x", padx=10, pady=(6, 2))
         ctk.CTkLabel(r1, text="Random alerts", font=(FONT, 10, "bold"), text_color=TEXT).pack(side="left")
         ctk.CTkOptionMenu(r1, values=["1", "2", "3", "4"], variable=self.count_var, command=self.on_opt, fg_color=PALE_PINK, button_color=PINK, text_color=TEXT, width=74, height=23).pack(side="right")
+
+        # 两栏音频选择：左=提示音，右=完成音，点击即试听
         r2 = ctk.CTkFrame(st, fg_color="transparent"); r2.pack(fill="x", padx=10, pady=2)
         ctk.CTkLabel(r2, text="Sound", font=(FONT, 10, "bold"), text_color=TEXT).pack(side="left")
-        ctk.CTkOptionMenu(r2, values=[*SOUND_FILES, "Random Sound"], variable=self.sound_var, fg_color=PALE_PINK, button_color=PINK, text_color=TEXT, width=130, height=23).pack(side="right")
+        finish_vals = ["Random Finish", *self.audio.list_finish_map().keys()]
+        ctk.CTkOptionMenu(
+            r2, values=finish_vals, variable=self.finish_var, command=self.on_finish_select,
+            fg_color="#EAF7FF", button_color=BLUE, text_color=DARK_BLUE, width=106, height=23,
+        ).pack(side="right", padx=(4, 0))
+        ctk.CTkOptionMenu(
+            r2, values=self.audio.list_alert_names(), variable=self.sound_var, command=self.on_alert_select,
+            fg_color=PALE_PINK, button_color=PINK, text_color=TEXT, width=106, height=23,
+        ).pack(side="right")
+
         ctk.CTkSwitch(st, text="Friendly reminders", variable=self.popup_var, command=self.upd_pop, progress_color=PINK, text_color=TEXT, font=(FONT, 10), switch_width=30, switch_height=15).pack(anchor="w", padx=10, pady=2)
         ctk.CTkSwitch(st, text="Auto repeat", variable=self.repeat_var, command=self.upd_rep, progress_color=PINK, text_color=TEXT, font=(FONT, 10), switch_width=30, switch_height=15).pack(anchor="w", padx=10, pady=(2, 6))
 
@@ -423,6 +482,20 @@ class WakeSnap(ctk.CTk):
         ctk.CTkButton(bb, text="Stop", fg_color=PINK, text_color="white", height=26, command=self.stop).pack(side="left", fill="x", expand=True, padx=(3, 0))
         ctk.CTkLabel(p, textvariable=self.feedback_var, font=(FONT, 9), text_color=TEXT).pack(pady=(2, 0))
         ctk.CTkLabel(p, text="✦ Make today a little sweeter. ✦", font=(FONT, 9, "italic"), text_color=MUTED).pack(pady=(0, 4))
+
+    def on_alert_select(self, choice: str):
+        try:
+            self.audio.preview_alert(choice)
+            self.feedback_var.set(f"Alert: {choice}")
+        except Exception as e:
+            self.feedback_var.set(str(e))
+
+    def on_finish_select(self, choice: str):
+        try:
+            self.audio.preview_finish(choice)
+            self.feedback_var.set(f"Finish: {choice}")
+        except Exception as e:
+            self.feedback_var.set(str(e))
 
     def build_stats_page(self, p):
         summary = ctk.CTkFrame(p, fg_color="transparent"); summary.pack(fill="x", padx=10, pady=2)
@@ -607,7 +680,7 @@ class WakeSnap(ctk.CTk):
     def on_session_complete(self, focus_minutes):
         mode_label = self.focus_var.get()
         self.stats.add_focus_minutes(focus_minutes, mode_label=mode_label)
-        try: self.audio.play_finish_sound(); self.feedback_var.set(f"+{focus_minutes}m ({mode_label}) saved!")
+        try: self.audio.play_finish_sound(self.finish_var.get()); self.feedback_var.set(f"+{focus_minutes}m ({mode_label}) saved!")
         except Exception as e: self.feedback_var.set(str(e))
         if self.popup_var.get(): self.popup.show(["Great job! Session completed."])
     def phase_changed(self, ph):
