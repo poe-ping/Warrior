@@ -12,6 +12,7 @@ SOUND_FILES = {
     "Door Knock": "knock.wav",
     "ASMR": "asmr.wav",
     "ASMR Again": "asmr1.wav",
+    "Mystery": "mystery.wav",
 }
 
 
