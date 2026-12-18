@@ -2,6 +2,8 @@ import datetime, json, math, random, sys, time, tkinter as tk
 from pathlib import Path
 import customtkinter as ctk
 import pygame
+from bee_guide import BeeEyeGuide
+
 
 ctk.set_appearance_mode("light")
 PINK, LIGHT_PINK, PALE_PINK, DARK_PINK = "#FF599F", "#FFB5D5", "#FFF1F6", "#E84389"
@@ -327,9 +329,13 @@ class WakeSnap(ctk.CTk):
         base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
         sdir = base / "assets" / "sounds"
         if not sdir.is_dir(): sdir = Path(__file__).resolve().parent / "assets" / "sounds"
+        pdir = base / "assets" / "photos"
+        if not pdir.is_dir(): pdir = Path(__file__).resolve().parent / "assets" / "photos"
+        bee_icon = pdir / "bee.png"
         self.stats = StatsStore()
         self.audio = AudioPlayer(sdir)
         self.popup = ReminderPopup(self, self.dismiss_reminder)
+        self.bee_guide = BeeEyeGuide(self, icon_path=bee_icon if bee_icon.exists() else None)
         self.scheduler = Scheduler(self, self.trigger, self.phase_changed, on_session_complete=self.on_session_complete)
         self.focus_var, self.break_var, self.count_var = tk.StringVar(value="25 min"), tk.StringVar(value="5 min"), tk.StringVar(value="3")
         self.sound_var, self.repeat_var, self.popup_var = tk.StringVar(value="Random Sound"), tk.BooleanVar(value=True), tk.BooleanVar(value=True)
@@ -412,8 +418,9 @@ class WakeSnap(ctk.CTk):
         ctk.CTkSwitch(st, text="Auto repeat", variable=self.repeat_var, command=self.upd_rep, progress_color=PINK, text_color=TEXT, font=(FONT, 10), switch_width=30, switch_height=15).pack(anchor="w", padx=10, pady=(2, 6))
 
         bb = ctk.CTkFrame(p, fg_color="transparent"); bb.pack(fill="x", padx=10, pady=(3, 0))
-        ctk.CTkButton(bb, text="Test in 3s", fg_color=BLUE, text_color=DARK_BLUE, height=26, command=self.test).pack(side="left", fill="x", expand=True, padx=(0, 4))
-        ctk.CTkButton(bb, text="Stop", fg_color=PINK, text_color="white", height=26, command=self.stop).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ctk.CTkButton(bb, text="Test in 3s", fg_color=BLUE, text_color=DARK_BLUE, height=26, command=self.test).pack(side="left", fill="x", expand=True, padx=(0, 3))
+        ctk.CTkButton(bb, text="Eye-Bee", fg_color=YELLOW, text_color=DARK_YELLOW, height=26, command=self.start_bee_guide).pack(side="left", fill="x", expand=True, padx=(3, 3))
+        ctk.CTkButton(bb, text="Stop", fg_color=PINK, text_color="white", height=26, command=self.stop).pack(side="left", fill="x", expand=True, padx=(3, 0))
         ctk.CTkLabel(p, textvariable=self.feedback_var, font=(FONT, 9), text_color=TEXT).pack(pady=(2, 0))
         ctk.CTkLabel(p, text="✦ Make today a little sweeter. ✦", font=(FONT, 9, "italic"), text_color=MUTED).pack(pady=(0, 4))
 
@@ -626,10 +633,11 @@ class WakeSnap(ctk.CTk):
     def reset(self): self.audio.stop_sound(); self.popup.close(); self.scheduler.start(FOCUS_OPTIONS[self.focus_var.get()], BREAK_OPTIONS[self.break_var.get()], int(self.count_var.get()), self.repeat_var.get(), True); self.feedback_var.set("Reset.")
     def stop(self): self.scheduler.stop(); self.audio.stop_sound(); self.popup.close(); self.feedback_var.set("Stopped.")
     def test(self): self.scheduler.test_3s(); self.feedback_var.set("Test reminder in 3s.")
+    def start_bee_guide(self): self.bee_guide.start(); self.feedback_var.set("Eye-Bee guide started.")
     def upd_rep(self): self.scheduler.repeat = self.repeat_var.get()
     def upd_pop(self):
         if not self.popup_var.get(): self.popup.close()
-    def escape(self, _=None): self.scheduler.cancel_test(); self.audio.stop_sound(); self.popup.close(); return "break"
+    def escape(self, _=None): self.scheduler.cancel_test(); self.audio.stop_sound(); self.popup.close(); self.bee_guide.close(); return "break"
     def update_status(self):
         if self.timer_page.winfo_ismapped():
             self.draw_timer()
@@ -643,7 +651,7 @@ class WakeSnap(ctk.CTk):
         self.update_id = self.after(100, self.update_status)
     def close(self):
         if self.update_id: self.after_cancel(self.update_id)
-        self.scheduler.stop(); self.audio.stop_sound(); self.popup.close()
+        self.scheduler.stop(); self.audio.stop_sound(); self.popup.close(); self.bee_guide.close()
         if pygame.mixer.get_init(): pygame.mixer.quit()
         self.destroy()
 
